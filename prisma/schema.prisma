@@ -1,0 +1,264 @@
+// ═══════════════════════════════════════════════════════════════
+// SYNTH-GEN - Prisma Database Schema
+// Professional Account Generator Bot
+// ═══════════════════════════════════════════════════════════════
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════════════════════════════
+// USER MODEL - Core user data and subscription info
+// ═══════════════════════════════════════════════════════════════
+
+model User {
+  id              String       @id // Discord User ID
+  username        String
+  discriminator   String       @default("0")
+  plan            String       @default("FREE") // FREE, PREMIUM, BOOSTER
+  premiumExpiry   DateTime?
+  warnings        Int          @default(0)
+  isScammer       Boolean      @default(false)
+  isBanned        Boolean      @default(false)
+  banReason       String?
+  boostCount      Int          @default(0)
+  boostAbuses     Int          @default(0) // Track boost abuse incidents
+  totalGenerations Int         @default(0)
+  lastGeneration  DateTime?
+  registeredAt    DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Relations
+  generations     Generation[]
+  claimedKeys     Key[]        @relation("ClaimedKeys")
+  createdKeys     Key[]        @relation("CreatedKeys")
+  warningRecords  Warning[]    @relation("WarnedUser")
+  issuedWarnings  Warning[]    @relation("WarningIssuer")
+  moderationLogs  ModerationLog[] @relation("ModeratedUser")
+  moderationActions ModerationLog[] @relation("ModeratorActions")
+
+  @@index([plan])
+  @@index([isScammer])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// OWNER MODEL - Bot owner permissions (ACL)
+// ═══════════════════════════════════════════════════════════════
+
+model Owner {
+  id        String   @id // Discord User ID
+  addedBy   String
+  addedAt   DateTime @default(now())
+  
+  @@index([addedBy])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SERVICE MODEL - Available services for account generation
+// ═══════════════════════════════════════════════════════════════
+
+model Service {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  displayName String
+  planType    String    // FREE, PREMIUM, BOOSTER
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  accounts    Account[]
+  generations Generation[]
+
+  @@index([planType])
+  @@index([isActive])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ACCOUNT MODEL - Stored accounts for generation
+// ═══════════════════════════════════════════════════════════════
+
+model Account {
+  id          Int       @id @default(autoincrement())
+  data        String    // email:password or full credentials
+  serviceId   Int
+  used        Boolean   @default(false)
+  usedBy      String?   // Discord User ID who claimed it
+  usedAt      DateTime?
+  addedBy     String    // Discord User ID who restocked
+  addedAt     DateTime  @default(now())
+
+  // Relations
+  service     Service   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId, used])
+  @@index([usedBy])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GENERATION MODEL - Track all account generations
+// ═══════════════════════════════════════════════════════════════
+
+model Generation {
+  id          Int       @id @default(autoincrement())
+  userId      String
+  serviceId   Int
+  serviceName String    // Denormalized for quick access
+  accountData String    // The generated account (for logs)
+  timestamp   DateTime  @default(now())
+
+  // Relations
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  service     Service   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([serviceId])
+  @@index([timestamp])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// KEY MODEL - Premium keys for subscription
+// ═══════════════════════════════════════════════════════════════
+
+model Key {
+  id          String    @id // Unique key code
+  duration    String    // Duration string (1d, 7d, 30d, permanent)
+  durationMs  BigInt    // Duration in milliseconds (0 for permanent)
+  createdById String
+  usedById    String?
+  used        Boolean   @default(false)
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  // Relations
+  createdBy   User      @relation("CreatedKeys", fields: [createdById], references: [id], onDelete: Cascade)
+  usedBy      User?     @relation("ClaimedKeys", fields: [usedById], references: [id], onDelete: SetNull)
+
+  @@index([used])
+  @@index([createdById])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// WARNING MODEL - User warnings
+// ═══════════════════════════════════════════════════════════════
+
+model Warning {
+  id          Int       @id @default(autoincrement())
+  userId      String
+  reason      String
+  issuedById  String
+  issuedAt    DateTime  @default(now())
+
+  // Relations
+  user        User      @relation("WarnedUser", fields: [userId], references: [id], onDelete: Cascade)
+  issuedBy    User      @relation("WarningIssuer", fields: [issuedById], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// MODERATION LOG MODEL - All moderation actions
+// ═══════════════════════════════════════════════════════════════
+
+model ModerationLog {
+  id          Int       @id @default(autoincrement())
+  action      String    // BAN, KICK, MUTE, WARN, UNBAN, UNMUTE
+  targetId    String
+  moderatorId String
+  reason      String?
+  duration    String?   // For mutes
+  timestamp   DateTime  @default(now())
+
+  // Relations
+  target      User      @relation("ModeratedUser", fields: [targetId], references: [id], onDelete: Cascade)
+  moderator   User      @relation("ModeratorActions", fields: [moderatorId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@index([moderatorId])
+  @@index([action])
+  @@index([timestamp])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// RESTOCK LOG MODEL - Track all restocks
+// ═══════════════════════════════════════════════════════════════
+
+model RestockLog {
+  id          Int       @id @default(autoincrement())
+  serviceName String
+  planType    String
+  quantity    Int
+  duplicates  Int       @default(0)
+  addedById   String
+  timestamp   DateTime  @default(now())
+
+  @@index([serviceName])
+  @@index([addedById])
+  @@index([timestamp])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GIVEAWAY MODEL - Active giveaways
+// ═══════════════════════════════════════════════════════════════
+
+model Giveaway {
+  id            Int       @id @default(autoincrement())
+  messageId     String    @unique
+  channelId     String
+  title         String
+  prize         String
+  winnersCount  Int       @default(1)
+  endsAt        DateTime
+  ended         Boolean   @default(false)
+  createdById   String
+  createdAt     DateTime  @default(now())
+
+  // Relations
+  participants  GiveawayParticipant[]
+
+  @@index([ended])
+  @@index([endsAt])
+}
+
+model GiveawayParticipant {
+  id          Int       @id @default(autoincrement())
+  giveawayId  Int
+  userId      String
+  joinedAt    DateTime  @default(now())
+
+  // Relations
+  giveaway    Giveaway  @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@unique([giveawayId, userId])
+  @@index([giveawayId])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// COOLDOWN MODEL - Track user cooldowns
+// ═══════════════════════════════════════════════════════════════
+
+model Cooldown {
+  id          Int       @id @default(autoincrement())
+  
+  userId      String
+  command     String
+  expiresAt   DateTime
+
+  @@unique([userId, command])
+  @@index([expiresAt])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CONFIG MODEL - Bot configuration stored in database
+// ═══════════════════════════════════════════════════════════════
+
+model Config {
+  key         String    @id
+  value       String
+  updatedAt   DateTime  @updatedAt
+}
